@@ -10,6 +10,7 @@ const VO_SRC = path.join(ROOT, 'public', 'audio', 'voiceover-ar.mp3.mp3');
 const FOLEY_DIR = path.join(ROOT, 'public', 'audio', 'sfx', 'foley');
 const EXPORT_DIR = path.join(ROOT, 'exports', 'reel-ar');
 const VO_MASTERED_WAV = path.join(EXPORT_DIR, 'voiceover-ar-mastered-only.wav');
+const VO_STUDIO_WAV = path.join(EXPORT_DIR, 'voiceover-ar-studio.wav');
 const MASTER_AUDIO_OUT = path.join(EXPORT_DIR, 'master-audio.wav');
 const TIMELINE_TS_OUT = path.join(ROOT, 'src', 'reels', 'reel-ar', 'arabicTimeline.ts');
 const SFX_MAP_PATH = path.join(ROOT, 'src', 'reels', 'reel-ar', 'arabicSfxMap.ts');
@@ -137,6 +138,24 @@ function main() {
     console.log('[AR Audio] Keeping existing exports/reel-ar/voiceover-ar-mastered-only.wav untouched.');
   }
 
+  // 2.5 Build clean studio voiceover (exports/reel-ar/voiceover-ar-studio.wav):
+  //     Surgical de-reverb, 85Hz HPF, 340Hz boxiness cut, broadcast compression, and 3.5kHz air
+  //     strictly on female narrator segments — leaving the 15.033s–22.800s male voice note untouched.
+  console.log('[AR Audio] Mastering female narrator into voiceover-ar-studio.wav (preserving 15.033s-22.800s voice note)...');
+  const studioFilter = [
+    '[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[fem_in][male_in]',
+    '[fem_in]highpass=f=85,afftdn=nf=-34:tn=1,agate=threshold=0.014:ratio=2.2:attack=8:release=95,equalizer=f=340:t=q:w=1.4:g=-2.8,acompressor=threshold=-19dB:ratio=2.6:attack=8:release=95:makeup=1.5dB,equalizer=f=3500:t=q:w=1.2:g=1.5,' +
+      "volume=eval=frame:volume='if(between(t,15.033,22.800),0,if(between(t,15.013,15.033),(15.033-t)/0.020,if(between(t,22.800,22.820),(t-22.800)/0.020,1)))'[fem_clean]",
+    "[male_in]volume=eval=frame:volume='if(between(t,15.033,22.800),1,if(between(t,15.013,15.033),(t-15.013)/0.020,if(between(t,22.800,22.820),(22.820-t)/0.020,0)))'[male_clean]",
+    '[fem_clean][male_clean]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I=-14.1:TP=-1.0:LRA=11:linear=true[studio_out]',
+  ].join(';');
+
+  execFileSync(
+    ffmpegPath,
+    ['-y', '-i', VO_MASTERED_WAV, '-filter_complex', studioFilter, '-map', '[studio_out]', '-acodec', 'pcm_s16le', '-ar', String(SAMPLE_RATE), '-ac', '2', VO_STUDIO_WAV],
+    { stdio: 'pipe' }
+  );
+
   // 3. Extract exact duration and 60fps RMS amplitude envelope from mastered voiceover
   console.log('[AR Audio] Extracting 60fps RMS amplitude envelope...');
   const rawPcm = execFileSync(
@@ -240,7 +259,7 @@ export function sampleArabicVoiceEnvelope(frame: number): number {
   });
 
   console.log(`[AR Audio] Mixing ${validCues.length} SFX cues with Whisper Protection (-6dB @ 35.6s-37.6s)...`);
-  const args = ['-y', '-i', VO_MASTERED_WAV];
+  const args = ['-y', '-i', VO_STUDIO_WAV];
   const filterParts = ['[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[vo]'];
   const sfxLabels = [];
 
@@ -293,7 +312,7 @@ export function sampleArabicVoiceEnvelope(frame: number): number {
       `volume=eval=frame:volume='if(between(t,35.60,37.60),0.501,1.0)'[sfx_ducked]`
   );
   filterParts.push(
-    `[vo][sfx_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I=-13.9:TP=-1.0:LRA=11:linear=true,alimiter=limit=0.891:level=disabled[out]`
+    `[vo][sfx_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,loudnorm=I=-13.7:TP=-1.0:LRA=11:linear=true,alimiter=limit=0.891:level=disabled[out]`
   );
 
   args.push(
