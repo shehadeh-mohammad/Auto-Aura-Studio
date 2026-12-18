@@ -1,0 +1,6 @@
+node_modules/
+dist/
+exports/*.mp4
+exports/**/*.mp4
+*.log
+.DS_Store
